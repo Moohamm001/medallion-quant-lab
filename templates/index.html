@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Simons Quant Lab — US Stock Analysis</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+
+<!-- ── HEADER ─────────────────────────────────────────────────────────────── -->
+<header>
+  <div class="logo">
+    <div class="logo-icon">∑</div>
+    <div>
+      <div class="logo-title">SIMONS QUANT LAB</div>
+      <div class="logo-sub">Medallion-Inspired Mathematical Analysis</div>
+    </div>
+  </div>
+
+  <div class="header-actions">
+    <div class="ticker-input-wrap">
+      <span class="input-icon">⌕</span>
+      <input type="text" id="tickerInput" placeholder="Ticker symbol…" maxlength="10" autocomplete="off" />
+    </div>
+    <select id="periodSelect">
+      <option value="1mo">1 Month</option>
+      <option value="3mo">3 Months</option>
+      <option value="6mo">6 Months</option>
+      <option value="1y" selected>1 Year</option>
+      <option value="2y">2 Years</option>
+      <option value="5y">5 Years</option>
+    </select>
+    <button class="btn btn-primary" id="analyzeBtn" onclick="runAnalysis()">
+      <span>Analyze</span>
+    </button>
+    <button class="btn btn-buy" id="buyScanBtn" onclick="openBuyScan()">
+      <span>🔍 Buy Signals</span>
+    </button>
+    <button class="btn btn-outline" id="scanBtn" onclick="openScanner()">
+      Market Scan
+    </button>
+  </div>
+</header>
+
+<!-- ── TICKER INFO BAR ─────────────────────────────────────────────────────── -->
+<div id="infoBar" class="info-bar hidden">
+  <div class="info-item">
+    <span class="info-label">Company</span>
+    <span id="iCompany" class="info-val" style="font-weight:600;font-size:0.9rem">—</span>
+  </div>
+  <div class="info-item">
+    <span class="info-label">Price</span>
+    <span id="iPrice" class="info-val price-big mono">—</span>
+  </div>
+  <div class="info-item">
+    <span class="info-label">Change</span>
+    <span id="iChange" class="info-val mono" style="font-size:0.9rem;font-weight:600">—</span>
+  </div>
+  <div class="info-item">
+    <span class="info-label">Sector</span>
+    <span id="iSector" class="info-val">—</span>
+  </div>
+  <div class="info-item">
+    <span class="info-label">Industry</span>
+    <span id="iIndustry" class="info-val">—</span>
+  </div>
+  <div class="info-item">
+    <span class="info-label">Market Cap</span>
+    <span id="iMktCap" class="info-val mono">—</span>
+  </div>
+  <div class="info-item">
+    <span class="info-label">P/E Ratio</span>
+    <span id="iPE" class="info-val mono">—</span>
+  </div>
+</div>
+
+<!-- ── LOADING / ERROR ─────────────────────────────────────────────────────── -->
+<div id="loadingEl" class="loading hidden">
+  <div class="spinner-ring"></div>
+  <div>Running quantitative models…</div>
+  <div class="loading-sub">Kalman · OU · Momentum · Regime · Fourier</div>
+</div>
+<div id="errorEl" class="error-box hidden">
+  <span style="font-size:1.1rem">⚠</span>
+  <span id="errorMsg"></span>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════════════════════
+     MAIN ANALYSIS VIEW
+ ══════════════════════════════════════════════════════════════════════════════ -->
+<div id="mainContent" class="hidden">
+<div class="layout">
+
+  <!-- ── CHARTS COLUMN ────────────────────────────────────────────────────── -->
+  <div class="charts-col">
+
+    <!-- Price Chart -->
+    <div class="card">
+      <div class="card-header">
+        <span class="card-title">Price · Kalman Filter · Bollinger Bands</span>
+        <div class="legend-row">
+          <div class="leg-item"><div class="leg-line" style="background:#e8f0f8"></div><span>Price</span></div>
+          <div class="leg-item"><div class="leg-dash" style="color:#22d3ee"></div><span>Kalman</span></div>
+          <div class="leg-item"><div class="leg-line" style="background:#818cf8"></div><span>SMA 20</span></div>
+          <div class="leg-item"><div class="leg-line" style="background:#fbbf24;opacity:.7"></div><span>SMA 50</span></div>
+          <div class="leg-item"><div class="leg-line" style="background:rgba(59,130,246,.5);width:22px;border-top:1px dashed rgba(59,130,246,.5)"></div><span>BB</span></div>
+        </div>
+      </div>
+      <div class="chart-wrap" style="height:290px"><canvas id="priceChart"></canvas></div>
+      <div class="chart-wrap" style="height:60px;margin-top:6px"><canvas id="volumeChart"></canvas></div>
+    </div>
+
+    <!-- RSI + MACD -->
+    <div class="two-col-charts">
+      <div class="card">
+        <div class="card-header"><span class="card-title">RSI (14)</span></div>
+        <div class="chart-wrap" style="height:120px"><canvas id="rsiChart"></canvas></div>
+      </div>
+      <div class="card">
+        <div class="card-header"><span class="card-title">MACD (12 / 26 / 9)</span></div>
+        <div class="chart-wrap" style="height:120px"><canvas id="macdChart"></canvas></div>
+      </div>
+    </div>
+
+    <!-- OU Z-Score + Stochastic -->
+    <div class="two-col-charts">
+      <div class="card">
+        <div class="card-header"><span class="card-title">OU Z-Score · Mean Reversion</span></div>
+        <div class="chart-wrap" style="height:120px"><canvas id="zscoreChart"></canvas></div>
+      </div>
+      <div class="card">
+        <div class="card-header"><span class="card-title">Stochastic %K / %D</span></div>
+        <div class="chart-wrap" style="height:120px"><canvas id="stochChart"></canvas></div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- ── RIGHT PANEL ──────────────────────────────────────────────────────── -->
+  <div class="panel-col">
+
+    <!-- Quick Summary — always visible -->
+    <div class="card summary-card" id="summaryCard">
+      <div class="sum-header">
+        <span id="sumTicker" class="sum-ticker">—</span>
+        <span id="sumBadge" class="sum-badge">—</span>
+      </div>
+      <div id="sumText" class="sum-text">Loading analysis…</div>
+    </div>
+
+    <!-- Tab buttons -->
+    <div class="panel-tabs">
+      <button class="ptab active" data-tab="signal"  onclick="switchTab('signal',this)">📊 Signal</button>
+      <button class="ptab"        data-tab="targets" onclick="switchTab('targets',this)">🎯 Targets</button>
+      <button class="ptab"        data-tab="whale"   onclick="switchTab('whale',this)">🐋 Whales</button>
+      <button class="ptab"        data-tab="details" onclick="switchTab('details',this)">🔬 Details</button>
+    </div>
+
+    <!-- ── Tab: Signal ──────────────────────────────────────────────────── -->
+    <div class="tab-pane" id="tab-signal">
+
+      <div class="card signal-card" id="signalCard">
+        <div class="section-label">Model Signal</div>
+        <div id="signalAction" class="signal-action">—</div>
+        <div id="signalScore" class="signal-score">Score: —</div>
+        <div id="signalKelly" class="signal-kelly">Recommended position size (Kelly): —</div>
+        <div class="signal-bar-wrap">
+          <div id="signalBar" class="signal-bar"></div>
+        </div>
+        <div class="signal-labels"><span>−1 Strong Sell</span><span>0</span><span>+1 Strong Buy</span></div>
+      </div>
+
+      <div class="card">
+        <div class="section-label">Market Conditions</div>
+        <div id="regimeLabel" class="regime-label">—</div>
+        <div id="regimeBars"  class="regime-bars"></div>
+      </div>
+
+      <div class="card">
+        <div class="section-label">What's Driving the Signal</div>
+        <div id="components" class="components"></div>
+      </div>
+
+    </div>
+
+    <!-- ── Tab: Targets ─────────────────────────────────────────────────── -->
+    <div class="tab-pane hidden" id="tab-targets">
+
+      <div class="card target-card" id="targetCard">
+        <div class="section-label">📈 Price Target &amp; Upside</div>
+
+        <div class="tcl-row">
+          <div class="tcl-box tcl-target">
+            <div class="tcl-lbl">🎯 Target Price</div>
+            <div id="taPrice"  class="tcl-price yellow">—</div>
+            <div id="taUpside" class="tcl-badge">—</div>
+          </div>
+          <div class="tcl-divider"></div>
+          <div class="tcl-box tcl-stoploss">
+            <div class="tcl-lbl">✂️ Cut Loss If Wrong</div>
+            <div id="slPrice"  class="tcl-price red">—</div>
+            <div id="slDist"   class="tcl-badge red-badge">—</div>
+          </div>
+        </div>
+
+        <div id="rrRow" class="rr-row hidden">
+          <span class="rr-label">Risk / Reward</span>
+          <div class="rr-bar-wrap">
+            <div id="rrRisk"   class="rr-seg rr-risk"></div>
+            <div id="rrReward" class="rr-seg rr-reward"></div>
+          </div>
+          <span id="rrRatio" class="rr-ratio">—</span>
+        </div>
+
+        <div class="ta-prob-section">
+          <div class="ta-prob-header">
+            <span class="ta-label">Chance price hits target (Monte Carlo simulation)</span>
+            <span id="taProbPct" class="ta-prob-pct">—</span>
+          </div>
+          <div class="ta-prob-track"><div id="taProbBar" class="ta-prob-bar"></div></div>
+          <div class="ta-prob-labels"><span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span></div>
+        </div>
+
+        <div class="ta-time-row">
+          <div class="ta-time-icon">⏱</div>
+          <div>
+            <div class="ta-label">Estimated time to reach target</div>
+            <div id="taTime" class="ta-time-val">—</div>
+          </div>
+        </div>
+        <div class="ta-breakdown" id="taBreakdown"></div>
+      </div>
+
+    </div>
+
+    <!-- ── Tab: Whales ──────────────────────────────────────────────────── -->
+    <div class="tab-pane hidden" id="tab-whale">
+
+      <div class="card whale-card" id="whaleCard">
+        <div class="whale-header">
+          <div>
+            <div class="section-label">🐋 Institutional Activity</div>
+            <div id="whaleSigRow" class="whale-sig-row">
+              <span id="whaleSig" class="whale-sig-badge">—</span>
+              <span id="whaleHFCount" class="whale-hf-count"></span>
+            </div>
+          </div>
+          <div id="whaleZone" class="whale-zone hidden">
+            <div class="ta-label">Avg Buy Zone</div>
+            <div id="whaleZoneVal" class="whale-zone-val">—</div>
+          </div>
+        </div>
+        <div id="holdersTable" class="holders-table"></div>
+      </div>
+
+    </div>
+
+    <!-- ── Tab: Details ─────────────────────────────────────────────────── -->
+    <div class="tab-pane hidden" id="tab-details">
+
+      <div class="card">
+        <div class="section-label">OU Mean-Reversion Model</div>
+        <div class="details-hint">How far price deviated from its statistical mean and how fast it reverts.</div>
+        <div id="ouStats" class="stat-grid" style="margin-top:10px"></div>
+      </div>
+
+      <div class="card" style="margin-top:10px">
+        <div class="section-label">Multi-Timeframe Momentum</div>
+        <div class="details-hint">Momentum over 4 horizons. T-stat &gt; 1.96 = statistically significant.</div>
+        <div id="momentumStats" class="stat-grid" style="margin-top:10px"></div>
+      </div>
+
+      <div class="card" style="margin-top:10px">
+        <div class="section-label">Fourier Cycle Analysis</div>
+        <div class="details-hint">Dominant price cycles detected using spectral analysis (FFT).</div>
+        <div id="cyclesStats" style="margin-top:10px"></div>
+      </div>
+
+      <div class="card" style="margin-top:10px">
+        <div class="section-label">Risk Metrics</div>
+        <div class="details-hint">Annualised risk &amp; performance stats from historical price data.</div>
+        <div id="riskStats" class="stat-grid" style="margin-top:10px"></div>
+      </div>
+
+    </div>
+
+  </div>
+</div>
+</div><!-- /mainContent -->
+
+<!-- ═══════════════════════════════════════════════════════════════════════════
+     BUY SIGNAL SCANNER
+ ══════════════════════════════════════════════════════════════════════════════ -->
+<div id="buyScanEl" class="hidden">
+  <div class="scan-toolbar">
+    <div class="scan-toolbar-left">
+      <div>
+        <div class="scan-title">BUY SIGNAL SCANNER</div>
+        <div class="scan-meta" id="buyScanMeta">Scanning 36 stocks…</div>
+      </div>
+      <div class="filter-tabs" id="buyFilterTabs">
+        <button class="filter-tab active" data-filter="all" onclick="filterBuyCards('all', this)">All</button>
+        <button class="filter-tab" data-filter="STRONG BUY" onclick="filterBuyCards('STRONG BUY', this)">Strong Buy</button>
+        <button class="filter-tab" data-filter="BUY" onclick="filterBuyCards('BUY', this)">Buy</button>
+      </div>
+    </div>
+    <div style="display:flex;gap:8px">
+      <button class="btn btn-outline" onclick="refreshBuyScan()" style="font-size:0.75rem">↻ Refresh</button>
+      <button class="btn btn-outline" onclick="closeBuyScan()" style="font-size:0.75rem">✕ Close</button>
+    </div>
+  </div>
+  <div id="buyScanGrid" class="buy-grid"></div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════════════════════
+     FULL MARKET SCANNER
+ ══════════════════════════════════════════════════════════════════════════════ -->
+<div id="scannerEl" class="hidden scanner-section">
+  <div class="card scanner-card">
+    <div class="card-header">
+      <span class="card-title">Full Market Scanner — 36 US Stocks</span>
+      <div style="display:flex;gap:8px;align-items:center">
+        <span id="scanStatus" class="scan-meta"></span>
+        <button class="btn btn-outline" onclick="closeScanner()" style="font-size:0.75rem;padding:5px 12px">✕ Close</button>
+      </div>
+    </div>
+    <div id="scannerTable"></div>
+  </div>
+</div>
+
+<!-- ── FOOTER ──────────────────────────────────────────────────────────────── -->
+<footer>
+  <span>Models: Kalman Filter · Ornstein-Uhlenbeck · Multi-Timeframe Momentum · HMM Regime · Fourier FFT · Kelly Criterion</span>
+  <span>Data: Yahoo Finance · For educational purposes only — not financial advice</span>
+</footer>
+
+<script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>

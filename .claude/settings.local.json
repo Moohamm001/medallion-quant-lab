@@ -1,0 +1,25 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(pip install *)",
+      "Bash(python -c \"import flask, yfinance, numpy, pandas, scipy; print\\('All OK'\\)\")",
+      "Bash(python app.py)",
+      "Bash(curl -s http://localhost:5000/)",
+      "Bash(curl -s \"http://localhost:5000/api/analyze?ticker=AAPL&period=3mo\")",
+      "Bash(python -c \"import sys,json; d=json.load\\(sys.stdin\\); print\\('Ticker:', d.get\\('ticker'\\)\\); print\\('Price:', d.get\\('current_price'\\)\\); print\\('Signal:', d.get\\('signal',{}\\).get\\('action'\\)\\); print\\('Regime:', d.get\\('regime',{}\\).get\\('label'\\)\\); print\\('Sharpe:', d.get\\('risk_metrics',{}\\).get\\('sharpe_ratio'\\)\\)\")",
+      "Bash(curl -s \"http://localhost:5000/api/scanner\")",
+      "Bash(python -c \"import sys,json; rows=json.load\\(sys.stdin\\); [print\\(f'{r[\\\\\"ticker\\\\\"]:6} {r[\\\\\"signal\\\\\"]:12} score={r[\\\\\"score\\\\\"]:+.3f}  regime={r[\\\\\"regime\\\\\"]}'\\) for r in rows]\")",
+      "PowerShell(netstat *)",
+      "PowerShell(Start-Process python -ArgumentList \"X:\\\\ClaudeCode\\\\stockanalysis\\\\app.py\" -WorkingDirectory \"X:\\\\ClaudeCode\\\\stockanalysis\" -WindowStyle Hidden; Start-Sleep 3; \\(Invoke-WebRequest -Uri \"http://localhost:5000/\" -UseBasicParsing -TimeoutSec 5\\).StatusCode)",
+      "PowerShell(Start-Process \"http://localhost:5000\")",
+      "Bash(curl -s http://localhost:5000/api/analyze?ticker=AAPL)",
+      "Bash(period=1y 2>&1)",
+      "Bash(curl -s \"http://localhost:5000/api/analyze?ticker=AAPL&period=1y\")",
+      "Bash(python3 -c \"import json,sys; d=json.load\\(sys.stdin\\); print\\('keys:', list\\(d.keys\\(\\)\\)\\); print\\('stop_loss:', d.get\\('stop_loss'\\)\\); print\\('institutional keys:', list\\(d.get\\('institutional',{}\\).keys\\(\\)\\) if d.get\\('institutional'\\) else 'None'\\); print\\('top_holders[0]:', d.get\\('institutional',{}\\).get\\('top_holders',[]\\)[0] if d.get\\('institutional'\\) else 'None'\\)\")",
+      "Bash(python3 -c \"import json,sys; d=json.load\\(sys.stdin\\); print\\('current_price:', d['current_price']\\); print\\('signal action:', d['signal']['action']\\); print\\('signal score:', d['signal']['score']\\); print\\('stop_loss:', d['stop_loss']\\); print\\('target:', {k:v for k,v in d['target'].items\\(\\) if k in ['target_price','upside_pct','win_probability','time_str']}\\)\")",
+      "Bash(node --input-type=module)",
+      "Bash(node *)",
+      "Bash(python3 -c ' *)"
+    ]
+  }
+}
