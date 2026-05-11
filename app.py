@@ -483,7 +483,6 @@ def target_analysis(prices, ou, momentum, regime, kf_trend_last, tech, n_sims=30
     return {
         'target_price':    round(float(target), 2),
         'upside_pct':      round(float(upside_pct), 2),
-        'direction':       int(direction),
         'ou_mean_target':  round(float(ou_target), 2),
         'kalman_target':   round(float(kalman_target), 2),
         'atr_target':      round(float(atr_target), 2),
