@@ -5,6 +5,7 @@ import pandas as pd
 from scipy import stats
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import time
+import threading
 import warnings
 warnings.filterwarnings('ignore')
 
@@ -12,7 +13,7 @@ app = Flask(__name__)
 
 # ── Simple in-memory cache (5-minute TTL) ────────────────────────────────────
 _cache = {}
-CACHE_TTL = 300
+CACHE_TTL = 600   # 10 min — longer scan needs longer cache
 
 def cache_get(key):
     if key in _cache:
@@ -24,45 +25,145 @@ def cache_get(key):
 def cache_set(key, data):
     _cache[key] = (time.time(), data)
 
-# ── Stock universe for buy scanner ───────────────────────────────────────────
-UNIVERSE = {
-    'AAPL':  ('Technology',       'Consumer Electronics'),
-    'MSFT':  ('Technology',       'Software'),
-    'GOOGL': ('Technology',       'Internet'),
-    'AMZN':  ('Consumer Disc.',   'E-Commerce'),
-    'NVDA':  ('Technology',       'Semiconductors'),
-    'META':  ('Technology',       'Social Media'),
-    'TSLA':  ('Consumer Disc.',   'Auto / EV'),
-    'AVGO':  ('Technology',       'Semiconductors'),
-    'ORCL':  ('Technology',       'Software'),
-    'CRM':   ('Technology',       'Cloud Software'),
-    'AMD':   ('Technology',       'Semiconductors'),
-    'QCOM':  ('Technology',       'Semiconductors'),
-    'ADBE':  ('Technology',       'Creative Software'),
-    'NFLX':  ('Technology',       'Streaming'),
-    'INTC':  ('Technology',       'Semiconductors'),
-    'JPM':   ('Financials',       'Banking'),
-    'BAC':   ('Financials',       'Banking'),
-    'V':     ('Financials',       'Payments'),
-    'MA':    ('Financials',       'Payments'),
-    'GS':    ('Financials',       'Investment Banking'),
-    'UNH':   ('Healthcare',       'Insurance'),
-    'JNJ':   ('Healthcare',       'Pharma'),
-    'LLY':   ('Healthcare',       'Pharma'),
-    'ABBV':  ('Healthcare',       'Biopharma'),
-    'PFE':   ('Healthcare',       'Pharma'),
-    'WMT':   ('Consumer Staples', 'Retail'),
-    'HD':    ('Consumer Disc.',   'Home Improvement'),
-    'MCD':   ('Consumer Disc.',   'Fast Food'),
-    'COST':  ('Consumer Staples', 'Retail'),
-    'NKE':   ('Consumer Disc.',   'Apparel'),
-    'XOM':   ('Energy',           'Oil & Gas'),
-    'CVX':   ('Energy',           'Oil & Gas'),
-    'CAT':   ('Industrials',      'Machinery'),
-    'BA':    ('Industrials',      'Aerospace'),
-    'PYPL':  ('Technology',       'Fintech'),
-    'PLTR':  ('Technology',       'Data Analytics'),
+# ── Fallback universe (used if dynamic fetch fails) ───────────────────────────
+_FALLBACK_UNIVERSE = {
+    'AAPL':('Technology','Consumer Electronics'),'MSFT':('Technology','Software'),
+    'GOOGL':('Technology','Internet'),'AMZN':('Consumer Disc.','E-Commerce'),
+    'NVDA':('Technology','Semiconductors'),'META':('Technology','Social Media'),
+    'TSLA':('Consumer Disc.','Auto / EV'),'AVGO':('Technology','Semiconductors'),
+    'ORCL':('Technology','Software'),'CRM':('Technology','Cloud Software'),
+    'AMD':('Technology','Semiconductors'),'QCOM':('Technology','Semiconductors'),
+    'ADBE':('Technology','Creative Software'),'NFLX':('Technology','Streaming'),
+    'INTC':('Technology','Semiconductors'),'CSCO':('Technology','Networking'),
+    'IBM':('Technology','IT Services'),'TXN':('Technology','Semiconductors'),
+    'AMAT':('Technology','Semiconductor Equip.'),'MU':('Technology','Memory Chips'),
+    'NOW':('Technology','Cloud Software'),'PANW':('Technology','Cybersecurity'),
+    'CRWD':('Technology','Cybersecurity'),'PLTR':('Technology','Data Analytics'),
+    'PYPL':('Technology','Fintech'),'SQ':('Technology','Fintech'),
+    'UBER':('Technology','Ride-Sharing'),'SNOW':('Technology','Cloud Data'),
+    'JPM':('Financials','Banking'),'BAC':('Financials','Banking'),
+    'WFC':('Financials','Banking'),'GS':('Financials','Investment Banking'),
+    'MS':('Financials','Investment Banking'),'V':('Financials','Payments'),
+    'MA':('Financials','Payments'),'AXP':('Financials','Payments'),
+    'BLK':('Financials','Asset Management'),'SCHW':('Financials','Brokerage'),
+    'UNH':('Healthcare','Insurance'),'JNJ':('Healthcare','Pharma'),
+    'LLY':('Healthcare','Pharma'),'ABBV':('Healthcare','Biopharma'),
+    'PFE':('Healthcare','Pharma'),'MRK':('Healthcare','Pharma'),
+    'TMO':('Healthcare','Life Sciences'),'ISRG':('Healthcare','Surgical Robotics'),
+    'AMGN':('Healthcare','Biopharma'),'VRTX':('Healthcare','Biopharma'),
+    'WMT':('Consumer Staples','Retail'),'COST':('Consumer Staples','Retail'),
+    'PG':('Consumer Staples','Household Products'),'KO':('Consumer Staples','Beverages'),
+    'PEP':('Consumer Staples','Beverages'),'HD':('Consumer Disc.','Home Improvement'),
+    'MCD':('Consumer Disc.','Fast Food'),'NKE':('Consumer Disc.','Apparel'),
+    'SBUX':('Consumer Disc.','Coffee'),'TGT':('Consumer Disc.','Retail'),
+    'XOM':('Energy','Oil & Gas'),'CVX':('Energy','Oil & Gas'),
+    'COP':('Energy','Oil & Gas'),'OXY':('Energy','Oil & Gas'),
+    'CAT':('Industrials','Machinery'),'BA':('Industrials','Aerospace'),
+    'HON':('Industrials','Conglomerate'),'RTX':('Industrials','Defense'),
+    'LMT':('Industrials','Defense'),'UPS':('Industrials','Logistics'),
+    'NEE':('Utilities','Renewable Energy'),'AMT':('Real Estate','Cell Tower REIT'),
+    'LIN':('Materials','Industrial Gases'),'FCX':('Materials','Copper Mining'),
+    # International ADRs
+    'TSM':('Technology','Semiconductors'),'ASML':('Technology','Semiconductor Equip.'),
+    'NVO':('Healthcare','Pharma'),'BABA':('Consumer Disc.','E-Commerce'),
+    'SAP':('Technology','Enterprise Software'),'TM':('Consumer Disc.','Automotive'),
+    'SHEL':('Energy','Oil & Gas'),'BP':('Energy','Oil & Gas'),
+    'HSBC':('Financials','Banking'),'RIO':('Materials','Mining'),
+    'BHP':('Materials','Mining'),'SONY':('Technology','Consumer Electronics'),
+    'HMC':('Consumer Disc.','Automotive'),'UL':('Consumer Staples','Personal Care'),
 }
+
+# ── Dynamic universe cache ────────────────────────────────────────────────────
+_universe_data  = {}
+_universe_lock  = threading.Lock()
+_universe_ts    = 0
+_UNIVERSE_TTL   = 86400   # refresh daily
+
+def _fetch_sp500() -> dict:
+    """Fetch live S&P 500 components from Wikipedia."""
+    import io, urllib.request
+    url = 'https://en.wikipedia.org/wiki/List_of_S%26P_500_companies'
+    req = urllib.request.Request(url, headers={
+        'User-Agent': 'Mozilla/5.0 (compatible; StockAnalysis/1.0)'
+    })
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        html = resp.read()
+    tables = pd.read_html(io.BytesIO(html))
+    # First table on the page is the S&P 500 constituents
+    df = tables[0]
+    result = {}
+    for _, row in df.iterrows():
+        ticker   = str(row.get('Symbol', '')).strip().replace('.', '-')
+        sector   = str(row.get('GICS Sector', 'N/A')).strip()
+        industry = str(row.get('GICS Sub-Industry', 'N/A')).strip()
+        if ticker and ticker != 'nan':
+            result[ticker] = (sector, industry)
+    return result
+
+def _fetch_intl_adrs() -> dict:
+    """Top international ADRs that trade on US exchanges."""
+    return {
+        'TSM':  ('Technology',       'Semiconductors'),
+        'ASML': ('Technology',       'Semiconductor Equip.'),
+        'NVO':  ('Healthcare',       'Pharma'),
+        'BABA': ('Consumer Disc.',   'E-Commerce'),
+        'SAP':  ('Technology',       'Enterprise Software'),
+        'TM':   ('Consumer Disc.',   'Automotive'),
+        'SHEL': ('Energy',           'Oil & Gas'),
+        'BP':   ('Energy',           'Oil & Gas'),
+        'HSBC': ('Financials',       'Banking'),
+        'RIO':  ('Materials',        'Mining'),
+        'BHP':  ('Materials',        'Mining'),
+        'SONY': ('Technology',       'Consumer Electronics'),
+        'HMC':  ('Consumer Disc.',   'Automotive'),
+        'UL':   ('Consumer Staples', 'Personal Care'),
+        'BTI':  ('Consumer Staples', 'Tobacco'),
+        'DEO':  ('Consumer Staples', 'Beverages'),
+        'BCS':  ('Financials',       'Banking'),
+        'DB':   ('Financials',       'Banking'),
+        'ING':  ('Financials',       'Banking'),
+        'SAN':  ('Financials',       'Banking'),
+        'PHG':  ('Healthcare',       'Medical Devices'),
+        'ERIC': ('Technology',       'Telecom Equip.'),
+        'NOK':  ('Technology',       'Telecom Equip.'),
+        'INFY': ('Technology',       'IT Services'),
+        'WIT':  ('Technology',       'IT Services'),
+        'HDB':  ('Financials',       'Banking'),
+        'IBN':  ('Financials',       'Banking'),
+        'VALE': ('Materials',        'Iron Ore / Mining'),
+        'PBR':  ('Energy',           'Oil & Gas'),
+        'BIDU': ('Technology',       'Internet'),
+        'JD':   ('Consumer Disc.',   'E-Commerce'),
+        'PDD':  ('Consumer Disc.',   'E-Commerce'),
+    }
+
+def get_universe() -> dict:
+    """Return current universe dict, refreshing from Wikipedia if stale."""
+    global _universe_data, _universe_ts
+    with _universe_lock:
+        if _universe_data and (time.time() - _universe_ts) < _UNIVERSE_TTL:
+            return _universe_data
+    # Fetch outside lock to avoid blocking requests during slow network calls
+    try:
+        sp500 = _fetch_sp500()
+        adrs  = _fetch_intl_adrs()
+        fresh = {**sp500, **adrs}
+        if len(fresh) > 50:       # sanity check — expect 500+ entries
+            with _universe_lock:
+                _universe_data = fresh
+                _universe_ts   = time.time()
+            return fresh
+    except Exception:
+        pass
+    # Fall back to hardcoded list if fetch failed
+    with _universe_lock:
+        if not _universe_data:
+            _universe_data = _FALLBACK_UNIVERSE
+            _universe_ts   = time.time()
+    return _universe_data
+
+# Kick off background prefetch so first scanner request is fast
+threading.Thread(target=get_universe, daemon=True).start()
 
 # ── Math models ───────────────────────────────────────────────────────────────
 
@@ -599,6 +700,128 @@ def technical_indicators(df):
     }
 
 
+def ml_signal(prices: np.ndarray, tech: dict) -> dict | None:
+    """ML direction prediction using RandomForestClassifier with walk-forward validation."""
+    try:
+        from sklearn.ensemble import RandomForestClassifier
+        from sklearn.model_selection import TimeSeriesSplit
+    except ImportError:
+        return None
+
+    n = len(prices)
+    if n < 100:
+        return None
+
+    def _arr(key, default):
+        return np.array([x if x is not None else default for x in tech.get(key, [])], dtype=float)
+
+    rsi       = _arr('rsi',       50.0) / 100.0
+    macd_hist = _arr('macd_hist', 0.0)
+    bb_pct    = _arr('bb_pct',    0.5)
+    vol_ratio = _arr('vol_ratio', 1.0)
+    atr       = _arr('atr',       0.0)
+    sma20     = _arr('sma_20',    0.0)
+    sma50     = _arr('sma_50',    0.0)
+    sma200    = _arr('sma_200',   0.0)
+
+    def _mom(p, w):
+        m = np.zeros(len(p))
+        for i in range(w, len(p)):
+            m[i] = float(p[i] / p[i - w] - 1) if p[i - w] != 0 else 0.0
+        return m
+
+    mom5  = _mom(prices, 5)
+    mom21 = _mom(prices, 21)
+    mom63 = _mom(prices, 63)
+
+    eps       = 1e-8
+    atr_pct   = np.where(prices > eps, atr / prices, 0.02)
+    vs_sma20  = np.where(sma20  > eps, prices / sma20  - 1, 0.0)
+    vs_sma50  = np.where(sma50  > eps, prices / sma50  - 1, 0.0)
+    vs_sma200 = np.where(sma200 > eps, prices / sma200 - 1, 0.0)
+
+    X = np.column_stack([
+        rsi, macd_hist, bb_pct, vol_ratio,
+        mom5, mom21, mom63, atr_pct,
+        vs_sma20, vs_sma50, vs_sma200,
+    ])
+    X = np.nan_to_num(X, nan=0.0, posinf=0.0, neginf=0.0)
+
+    feat_names = ['RSI', 'MACD Hist', 'BB%', 'Vol Ratio',
+                  'Mom 5d', 'Mom 21d', 'Mom 63d', 'ATR%',
+                  'vs SMA20', 'vs SMA50', 'vs SMA200']
+
+    importances_sum = np.zeros(len(feat_names))
+    results = {}
+    tscv = TimeSeriesSplit(n_splits=3)
+
+    for horizon, label in [(5, '5d'), (10, '10d'), (20, '20d')]:
+        valid_n = n - horizon
+        if valid_n < 80:
+            continue
+
+        y = np.array(
+            [1 if prices[i + horizon] > prices[i] else 0 for i in range(valid_n)],
+            dtype=int,
+        )
+        X_v = X[:valid_n]
+
+        # Walk-forward accuracy
+        accs = []
+        for tr_idx, te_idx in tscv.split(X_v):
+            if len(tr_idx) < 50:
+                continue
+            Xtr, ytr = X_v[tr_idx], y[tr_idx]
+            Xte, yte = X_v[te_idx], y[te_idx]
+            if len(np.unique(ytr)) < 2:
+                continue
+            clf = RandomForestClassifier(n_estimators=50, max_depth=4, random_state=42, n_jobs=1)
+            clf.fit(Xtr, ytr)
+            accs.append(float(np.mean(clf.predict(Xte) == yte)))
+
+        accuracy = round(float(np.mean(accs)) * 100, 1) if accs else 50.0
+
+        # Final model on all valid data
+        if len(np.unique(y)) < 2:
+            continue
+        clf_final = RandomForestClassifier(n_estimators=150, max_depth=5, random_state=42, n_jobs=1)
+        clf_final.fit(X_v, y)
+        importances_sum += clf_final.feature_importances_
+
+        proba   = clf_final.predict_proba(X[-1].reshape(1, -1))[0]
+        up_idx  = int(np.where(clf_final.classes_ == 1)[0][0]) if 1 in clf_final.classes_ else 1
+        prob_up = float(proba[up_idx])
+        signal  = 'BULLISH' if prob_up > 0.55 else ('BEARISH' if prob_up < 0.45 else 'NEUTRAL')
+
+        results[label] = {
+            'prob_up':   round(prob_up * 100, 1),
+            'prob_down': round((1 - prob_up) * 100, 1),
+            'accuracy':  accuracy,
+            'signal':    signal,
+        }
+
+    if not results:
+        return None
+
+    avg_imp  = importances_sum / len(results)
+    feat_imp = sorted(zip(feat_names, avg_imp.tolist()), key=lambda x: x[1], reverse=True)
+    avg_prob = float(np.mean([v['prob_up'] for v in results.values()]))
+
+    if   avg_prob >= 65: composite, comp_color = 'BULLISH',        '#059669'
+    elif avg_prob >= 55: composite, comp_color = 'LEANING BULLISH','#34d399'
+    elif avg_prob <= 35: composite, comp_color = 'BEARISH',        '#dc2626'
+    elif avg_prob <= 45: composite, comp_color = 'LEANING BEARISH','#f87171'
+    else:                composite, comp_color = 'NEUTRAL',         '#d97706'
+
+    return {
+        'composite':           composite,
+        'composite_color':     comp_color,
+        'avg_prob_up':         round(avg_prob, 1),
+        'horizons':            results,
+        'feature_importances': [{'name': nm, 'importance': round(float(v), 4)} for nm, v in feat_imp],
+    }
+
+
 def composite_signal(ou_sig, mom_sig, regime, rsi, macd_l, macd_s, bb_pct, kelly_pct):
     ou_n = float(np.clip(ou_sig / 2.0, -1, 1))
     mom_n = float(np.clip(mom_sig / 3.0, -1, 1))
@@ -691,7 +914,7 @@ def _quick_analyze(ticker, period='3mo'):
 
     ta = target_analysis_quick(prices, ou, mom, regime, kf_trend_last)
 
-    sector, industry = UNIVERSE.get(ticker, ('N/A', 'N/A'))
+    sector, industry = get_universe().get(ticker, ('N/A', 'N/A'))
     return {
         'ticker': ticker,
         'sector': sector,
@@ -765,6 +988,7 @@ def analyze():
         ta         = target_analysis(prices, ou, mom, regime, float(kf_trends[-1]), tech)
         stop       = calculate_stop_loss(prices, sig['score'], tech, ta['target_price'])
         inst       = get_institutional_data(ticker, df)
+        ml         = ml_signal(prices, tech)
 
         return jsonify({
             'ticker': ticker,
@@ -792,11 +1016,17 @@ def analyze():
             'target': ta,
             'stop_loss': stop,
             'institutional': inst,
+            'ml': ml,
         })
 
     except Exception as e:
         import traceback
         return jsonify({'error': str(e), 'trace': traceback.format_exc()}), 500
+
+
+@app.route('/api/universe-count')
+def universe_count():
+    return jsonify({'count': len(get_universe())})
 
 
 @app.route('/api/scanner')
@@ -807,8 +1037,8 @@ def scanner():
         return jsonify(cached)
 
     results = []
-    with ThreadPoolExecutor(max_workers=10) as pool:
-        futures = {pool.submit(_quick_analyze, t): t for t in UNIVERSE}
+    with ThreadPoolExecutor(max_workers=20) as pool:
+        futures = {pool.submit(_quick_analyze, t): t for t in get_universe()}
         for future in as_completed(futures):
             r = future.result()
             if r:
@@ -827,8 +1057,8 @@ def buy_scan():
         return jsonify(cached)
 
     results = []
-    with ThreadPoolExecutor(max_workers=10) as pool:
-        futures = {pool.submit(_quick_analyze, t): t for t in UNIVERSE}
+    with ThreadPoolExecutor(max_workers=20) as pool:
+        futures = {pool.submit(_quick_analyze, t): t for t in get_universe()}
         for future in as_completed(futures):
             r = future.result()
             if r and r['signal'] in ('BUY', 'STRONG BUY'):
@@ -837,6 +1067,54 @@ def buy_scan():
     results.sort(key=lambda x: x['score'], reverse=True)
     cache_set('buy_scan', results)
     return jsonify(results)
+
+
+def _parse_news_item(item):
+    """Handle both old flat format and new nested-content yfinance format."""
+    if not isinstance(item, dict):
+        return None
+    c = item.get('content') or {}
+    if c:
+        # New format: item = {'id': ..., 'content': {...}}
+        url = (
+            (c.get('canonicalUrl') or {}).get('url', '') or
+            c.get('url', '') or
+            (c.get('clickThroughUrl') or {}).get('url', '')
+        )
+        return {
+            'title':     c.get('title', ''),
+            'publisher': (c.get('provider') or {}).get('displayName', ''),
+            'link':      url,
+            'published': c.get('pubDate', ''),
+            'summary':   c.get('summary', '') or c.get('description', ''),
+        }
+    # Old flat format
+    title = item.get('title', '')
+    if not title:
+        return None
+    return {
+        'title':     title,
+        'publisher': item.get('publisher', ''),
+        'link':      item.get('link', ''),
+        'published': item.get('providerPublishTime', 0),
+        'summary':   '',
+    }
+
+
+@app.route('/api/news')
+def get_news():
+    ticker = request.args.get('ticker', 'AAPL').upper().strip()
+    cached = cache_get(f'news_{ticker}')
+    if cached:
+        return jsonify(cached)
+    try:
+        raw = yf.Ticker(ticker).news or []
+        articles = [a for a in (_parse_news_item(i) for i in raw[:15]) if a and a['title']]
+        result = {'ticker': ticker, 'articles': articles[:12]}
+        cache_set(f'news_{ticker}', result)
+        return jsonify(result)
+    except Exception as e:
+        return jsonify({'error': str(e), 'articles': []}), 200
 
 
 if __name__ == '__main__':

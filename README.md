@@ -29,8 +29,8 @@ A beautiful, easy-to-use stock analysis web app inspired by Jim Simons' Medallio
 3. Click **Analyze** — results appear in about 3-5 seconds
 
 You can also click:
-- **🔍 Buy Signals** — scans 36 popular stocks and shows which ones have bullish signals right now
-- **Market Scan** — a full table view of all 36 stocks with their scores, targets, and win probabilities
+- **🔍 Buy Signals** — dynamically scans the full S&P 500 + top global ADRs (~535 stocks) and shows which ones have bullish signals right now
+- **Market Scan** — a full table view of all live stocks with their scores, targets, and win probabilities
 
 ---
 

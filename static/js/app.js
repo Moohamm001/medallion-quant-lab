@@ -80,24 +80,185 @@ const decimate = (arr, n) => {
 };
 
 // ── API helpers ───────────────────────────────────────────────────────────────
-let _buyScanData = [];   // cached for filter
-let _scanData = [];
+let _buyScanData = [];
+let _scanData    = [];
 
-async function runAnalysis(ticker) {
+// ── Navigation history ────────────────────────────────────────────────────────
+let _currentView   = null;
+let _currentTicker = null;
+const _navHistory  = [];
+
+function pushHistory() {
+  if (_currentView) {
+    _navHistory.push({ view: _currentView, ticker: _currentTicker });
+    updateBackBtn();
+  }
+}
+
+function goBack() {
+  if (!_navHistory.length) return;
+  const prev = _navHistory.pop();
+  updateBackBtn();
+  if (prev.view === 'home') {
+    goHome(false);
+  } else if (prev.view === 'main' && prev.ticker) {
+    runAnalysis(prev.ticker, false);
+  } else if (prev.view === 'buyScan') {
+    _restoreBuyScan();
+  } else if (prev.view === 'scanner') {
+    _restoreScanner();
+  }
+}
+
+function goHome(nav = true) {
+  if (nav) pushHistory();
+  _currentView = 'home'; _currentTicker = null;
+  hide('mainContent'); hide('buyScanEl'); hide('scannerEl'); hide('infoBar');
+  show('homePage');
+  _navHistory.length = 0;
+  updateBackBtn();
+}
+
+function runAnalysisFromHome(ticker) {
+  const t = ticker || document.getElementById('homeTickerInput')?.value.trim().toUpperCase();
+  if (!t) return;
+  document.getElementById('tickerInput').value = t;
+  hide('homePage');
+  runAnalysis(t, true);
+}
+
+function updateBackBtn() {
+  document.getElementById('backBtn')?.classList.toggle('hidden', _navHistory.length === 0);
+}
+
+function _restoreBuyScan() {
+  setError(''); hide('mainContent'); hide('scannerEl'); show('buyScanEl');
+  if (_buyScanData.length) applyBuyFilters();
+}
+
+function _restoreScanner() {
+  setError(''); hide('mainContent'); hide('buyScanEl'); show('scannerEl');
+  if (_scanData.length) { renderScannerTable(getFilteredScanData()); updateScanFilterCount(getFilteredScanData().length); }
+}
+
+// ── Scanner sort / filter state ────────────────────────────────────────────────
+let _scanSortCol      = 'score';
+let _scanSortDir      = -1;
+let _scanSectorFilter = '';
+let _scanSignalFilter = '';
+let _scanTickerSearch = '';
+
+const SCAN_SORT_MAP = {
+  ticker:   r => r.ticker,
+  price:    r => r.price,
+  change:   r => r.change_pct,
+  signal:   r => ({ 'STRONG BUY': 5, 'BUY': 4, 'HOLD': 3, 'SELL': 2, 'STRONG SELL': 1 }[r.signal] || 3),
+  score:    r => r.score,
+  target:   r => (r.target?.target_price) || 0,
+  win_prob: r => (r.target?.win_probability) || 0,
+  time:     r => (r.target?.estimated_days) || 999,
+  regime:   r => ({ 'BULL': 3, 'SIDEWAYS': 2, 'BEAR': 1 }[r.regime] || 2),
+  sharpe:   r => r.sharpe,
+  rsi:      r => r.rsi,
+  kelly:    r => r.kelly,
+};
+
+function getFilteredScanData() {
+  let data = [..._scanData];
+  if (_scanSectorFilter) data = data.filter(r => r.sector === _scanSectorFilter);
+  if (_scanSignalFilter) data = data.filter(r => r.signal === _scanSignalFilter);
+  if (_scanTickerSearch) { const q = _scanTickerSearch.toUpperCase(); data = data.filter(r => r.ticker.includes(q)); }
+  const fn = SCAN_SORT_MAP[_scanSortCol] || (r => r.score);
+  data.sort((a, b) => _scanSortDir * (fn(a) > fn(b) ? 1 : fn(a) < fn(b) ? -1 : 0));
+  return data;
+}
+
+function sortScanner(col) {
+  if (_scanSortCol === col) _scanSortDir *= -1; else { _scanSortCol = col; _scanSortDir = -1; }
+  const data = getFilteredScanData();
+  renderScannerTable(data);
+  updateScanFilterCount(data.length);
+}
+
+function applyScanFilters() {
+  _scanSectorFilter = document.getElementById('scanSectorFilter')?.value || '';
+  _scanSignalFilter = document.getElementById('scanSignalFilter')?.value || '';
+  _scanTickerSearch = document.getElementById('scanTickerSearch')?.value || '';
+  const data = getFilteredScanData();
+  renderScannerTable(data);
+  updateScanFilterCount(data.length);
+}
+
+function updateScanFilterCount(n) {
+  const el = document.getElementById('scanFilterCount');
+  if (el) el.textContent = `${n} of ${_scanData.length} stocks`;
+}
+
+function populateScanSectors(data) {
+  const sel = document.getElementById('scanSectorFilter');
+  if (!sel) return;
+  const sectors = [...new Set(data.map(r => r.sector).filter(Boolean))].sort();
+  const cur = sel.value;
+  sel.innerHTML = '<option value="">All Sectors</option>' +
+    sectors.map(s => `<option value="${s}"${s === cur ? ' selected' : ''}>${s}</option>`).join('');
+}
+
+// ── Buy scan sort / filter state ───────────────────────────────────────────────
+let _buySortField    = 'score';
+let _buySectorFilter = '';
+
+const BUY_SORT_MAP = {
+  score:      d => d.score,
+  upside:     d => (d.target?.upside_pct)      || 0,
+  win_prob:   d => (d.target?.win_probability) || 0,
+  sharpe:     d => d.sharpe,
+  change_pct: d => d.change_pct,
+};
+
+function applyBuySort() {
+  _buySortField = document.getElementById('buySortSelect')?.value || 'score';
+  applyBuyFilters();
+}
+
+function applyBuyFilters() {
+  _buySectorFilter = document.getElementById('buySectorFilter')?.value || '';
+  const signalFilter = document.querySelector('.filter-tab.active')?.dataset.filter || 'all';
+  let data = [..._buyScanData];
+  if (signalFilter !== 'all') data = data.filter(d => d.signal === signalFilter);
+  if (_buySectorFilter) data = data.filter(d => d.sector === _buySectorFilter);
+  const fn = BUY_SORT_MAP[_buySortField] || (d => d.score);
+  data.sort((a, b) => fn(b) - fn(a));
+  renderBuyScan(data);
+}
+
+function populateBuySectors(data) {
+  const sel = document.getElementById('buySectorFilter');
+  if (!sel) return;
+  const sectors = [...new Set(data.map(d => d.sector).filter(Boolean))].sort();
+  const cur = sel.value;
+  sel.innerHTML = '<option value="">All Sectors</option>' +
+    sectors.map(s => `<option value="${s}"${s === cur ? ' selected' : ''}>${s}</option>`).join('');
+}
+
+async function runAnalysis(ticker, nav = true) {
   ticker = ticker || document.getElementById('tickerInput').value.trim().toUpperCase();
   if (!ticker) return;
   document.getElementById('tickerInput').value = ticker;
   const period = document.getElementById('periodSelect').value;
 
+  if (nav) pushHistory();
+  _currentView = 'main'; _currentTicker = ticker;
+
   setLoading(true, 'Running quantitative models…');
   setError('');
-  hide('mainContent'); hide('buyScanEl'); hide('scannerEl');
+  hide('homePage'); hide('mainContent'); hide('buyScanEl'); hide('scannerEl');
 
   try {
     const res = await fetch(`/api/analyze?ticker=${encodeURIComponent(ticker)}&period=${period}`);
     const data = await res.json();
     if (!res.ok || data.error) throw new Error(data.error || 'Analysis failed');
     renderAll(data);
+    loadNews(ticker);
     show('mainContent');
   } catch (e) {
     setError(e.message);
@@ -106,10 +267,13 @@ async function runAnalysis(ticker) {
   }
 }
 
-async function openBuyScan() {
-  setLoading(true, 'Scanning for buy signals across 36 stocks…');
+async function openBuyScan(nav = true) {
+  if (nav) pushHistory();
+  _currentView = 'buyScan'; _currentTicker = null;
+
+  setLoading(true, 'Scanning for buy signals…');
   setError('');
-  hide('mainContent'); hide('scannerEl');
+  hide('homePage'); hide('mainContent'); hide('scannerEl');
   show('buyScanEl');
   setText('buyScanMeta', 'Scanning…');
   document.getElementById('buyScanGrid').innerHTML = '';
@@ -119,14 +283,13 @@ async function openBuyScan() {
     const data = await res.json();
     if (!res.ok) throw new Error('Buy scan failed');
     _buyScanData = data;
-    renderBuyScan(data);
-    const cnt = data.length;
-    const strong = data.filter(d => d.signal === 'STRONG BUY').length;
-    setText('buyScanMeta',
-      `${cnt} opportunities · ${strong} Strong Buy · scanned 36 stocks · ${new Date().toLocaleTimeString()}`);
-    // Reset tabs
+    populateBuySectors(data);
     document.querySelectorAll('.filter-tab').forEach(t => t.classList.remove('active'));
     document.querySelector('.filter-tab[data-filter="all"]').classList.add('active');
+    applyBuyFilters();
+    const cnt = data.length;
+    const strong = data.filter(d => d.signal === 'STRONG BUY').length;
+    setText('buyScanMeta', `${cnt} opportunities · ${strong} Strong Buy · ${new Date().toLocaleTimeString()}`);
   } catch (e) {
     setError(e.message);
   } finally {
@@ -135,15 +298,14 @@ async function openBuyScan() {
 }
 
 async function refreshBuyScan() {
-  // Clear cache by adding nocache param
   setLoading(true, 'Refreshing buy signals…');
   try {
     const res = await fetch('/api/buy-scan?nocache=' + Date.now());
     const data = await res.json();
     _buyScanData = data;
-    renderBuyScan(data);
-    setText('buyScanMeta',
-      `${data.length} opportunities · ${new Date().toLocaleTimeString()}`);
+    populateBuySectors(data);
+    applyBuyFilters();
+    setText('buyScanMeta', `${data.length} opportunities · ${new Date().toLocaleTimeString()}`);
   } catch (e) {
     setError(e.message);
   } finally {
@@ -156,16 +318,16 @@ function closeBuyScan() { hide('buyScanEl'); }
 function filterBuyCards(filter, btn) {
   document.querySelectorAll('.filter-tab').forEach(t => t.classList.remove('active'));
   if (btn) btn.classList.add('active');
-  const filtered = filter === 'all'
-    ? _buyScanData
-    : _buyScanData.filter(d => d.signal === filter);
-  renderBuyScan(filtered);
+  applyBuyFilters();
 }
 
-async function openScanner() {
+async function openScanner(nav = true) {
+  if (nav) pushHistory();
+  _currentView = 'scanner'; _currentTicker = null;
+
   setLoading(true, 'Scanning market…');
   setError('');
-  hide('mainContent'); hide('buyScanEl');
+  hide('homePage'); hide('mainContent'); hide('buyScanEl');
   show('scannerEl');
   setText('scanStatus', 'Loading…');
   document.getElementById('scannerTable').innerHTML = '';
@@ -175,7 +337,9 @@ async function openScanner() {
     const data = await res.json();
     if (!res.ok) throw new Error('Scanner failed');
     _scanData = data;
-    renderScannerTable(data);
+    populateScanSectors(data);
+    renderScannerTable(getFilteredScanData());
+    updateScanFilterCount(getFilteredScanData().length);
     setText('scanStatus', `${data.length} stocks · ${new Date().toLocaleTimeString()}`);
   } catch (e) {
     setError(e.message);
@@ -185,6 +349,81 @@ async function openScanner() {
 }
 
 function closeScanner() { hide('scannerEl'); }
+
+// ── NEWS ──────────────────────────────────────────────────────────────────────
+async function loadNews(ticker) {
+  const listEl    = document.getElementById('newsList');
+  const loadingEl = document.getElementById('newsLoading');
+  if (!listEl) return;
+  listEl.innerHTML = '';
+  loadingEl?.classList.remove('hidden');
+  try {
+    const res  = await fetch(`/api/news?ticker=${encodeURIComponent(ticker)}`);
+    const data = await res.json();
+    loadingEl?.classList.add('hidden');
+    renderNews(data.articles || [], ticker);
+  } catch {
+    loadingEl?.classList.add('hidden');
+    if (listEl) listEl.innerHTML = '<div class="news-empty">Could not load news.</div>';
+  }
+}
+
+function renderNews(articles, ticker) {
+  const listEl = document.getElementById('newsList');
+  if (!listEl) return;
+  if (!articles.length) {
+    listEl.innerHTML = '<div class="news-empty">No recent news found for this ticker.</div>';
+    return;
+  }
+  listEl.innerHTML = articles.map(a => {
+    const sent     = _newsSentiment(a.title);
+    const sentCol  = sent === 'bear' ? 'var(--red)' : sent === 'bull' ? 'var(--green)' : 'var(--text3)';
+    const sentIcon = sent === 'bear' ? '↓' : sent === 'bull' ? '↑' : '→';
+    const dateStr  = _fmtNewsDate(a.published);
+    const href     = _safeUrl(a.link);
+    return `<a href="${_esc(href)}" target="_blank" rel="noopener noreferrer" class="news-item">
+      <div class="news-item-top">
+        <span class="news-sentiment" style="color:${sentCol}">${sentIcon}</span>
+        <span class="news-title">${_esc(a.title)}</span>
+      </div>
+      <div class="news-meta">
+        <span class="news-source">${_esc(a.publisher || '')}</span>
+        ${dateStr ? `<span class="news-date">${dateStr}</span>` : ''}
+      </div>
+      ${a.summary ? `<div class="news-summary">${_esc(a.summary)}</div>` : ''}
+    </a>`;
+  }).join('');
+}
+
+function _fmtNewsDate(pub) {
+  if (!pub) return '';
+  const d = typeof pub === 'number' ? new Date(pub * 1000) : new Date(pub);
+  if (isNaN(d)) return '';
+  const diffH = Math.floor((Date.now() - d) / 3600000);
+  if (diffH < 1)  return 'Just now';
+  if (diffH < 24) return `${diffH}h ago`;
+  const diffD = Math.floor(diffH / 24);
+  if (diffD === 1) return 'Yesterday';
+  if (diffD < 7)   return `${diffD}d ago`;
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+function _newsSentiment(title) {
+  const t    = (title || '').toLowerCase();
+  const bear = ['drop','fell','fall','decline','plunge','crash','warn','cut','miss','disappoint','loss','sink','slump','tumble','halt','suspend','probe','sue','downgrade','layoff','bankrupt','recall','slide','tank'];
+  const bull  = ['rise','jump','surge','gain','beat','exceed','growth','profit','record','rally','boost','expand','upgrade','soar','climb','lift','positive','strong','outperform'];
+  if (bear.some(w => t.includes(w))) return 'bear';
+  if (bull.some(w => t.includes(w))) return 'bull';
+  return 'neutral';
+}
+
+function _esc(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function _safeUrl(url) {
+  return url && /^https?:\/\//i.test(url) ? url : '#';
+}
 
 // ── BUY SCAN RENDERER ─────────────────────────────────────────────────────────
 function renderBuyScan(rows) {
@@ -307,14 +546,19 @@ function renderBuyScan(rows) {
 }
 
 // ── SCANNER TABLE ─────────────────────────────────────────────────────────────
+function _th(label, col) {
+  const arrow = _scanSortCol === col ? (_scanSortDir === -1 ? ' ▼' : ' ▲') : '';
+  return `<th onclick="sortScanner('${col}')" style="cursor:pointer;user-select:none;white-space:nowrap">${label}<span style="color:var(--indigo);font-size:0.65rem">${arrow}</span></th>`;
+}
+
 function renderScannerTable(rows) {
   document.getElementById('scannerTable').innerHTML = `
     <table>
       <thead><tr>
-        <th>Ticker</th><th>Price</th><th>Change</th>
-        <th>Signal</th><th>Score</th><th>Target</th>
-        <th>Win %</th><th>Time</th>
-        <th>Regime</th><th>Sharpe</th><th>RSI</th><th>Kelly %</th>
+        ${_th('Ticker','ticker')}${_th('Price','price')}${_th('Change','change')}
+        ${_th('Signal','signal')}${_th('Score','score')}${_th('Target','target')}
+        ${_th('Win %','win_prob')}${_th('Time','time')}
+        ${_th('Regime','regime')}${_th('Sharpe','sharpe')}${_th('RSI','rsi')}${_th('Kelly %','kelly')}
       </tr></thead>
       <tbody>
         ${rows.map(r => {
@@ -421,6 +665,64 @@ function renderTargetAnalysis(ta, stop) {
       <div class="ta-bd-label">${lbl}</div>
       <div class="ta-bd-val">${val}</div>
     </div>`).join('');
+}
+
+// ── ML RENDERER ───────────────────────────────────────────────────────────────
+function renderML(ml) {
+  const signalCard = document.getElementById('mlSignalCard');
+  if (!ml) {
+    if (signalCard) signalCard.innerHTML = `
+      <div class="section-label">🤖 ML Price Direction</div>
+      <div style="color:var(--text3);font-size:0.75rem;padding:20px 0;text-align:center">
+        Insufficient data for ML analysis (need 100+ data points).
+      </div>`;
+    return;
+  }
+
+  const compEl = document.getElementById('mlComposite');
+  if (compEl) { compEl.textContent = ml.composite; compEl.style.color = ml.composite_color; }
+
+  const avgProbEl = document.getElementById('mlAvgProb');
+  if (avgProbEl) avgProbEl.textContent = `Avg probability up across horizons: ${ml.avg_prob_up}%`;
+
+  const horizonsEl = document.getElementById('mlHorizons');
+  if (horizonsEl && ml.horizons) {
+    horizonsEl.innerHTML = Object.entries(ml.horizons).map(([period, h]) => {
+      const upCol = h.prob_up >= 60 ? 'var(--green)' : h.prob_up <= 40 ? 'var(--red)' : 'var(--yellow)';
+      const dnCol = h.prob_down >= 60 ? 'var(--red)' : h.prob_down <= 40 ? 'var(--green)' : 'var(--yellow)';
+      const sigCol = h.signal === 'BULLISH' ? 'var(--green)' : h.signal === 'BEARISH' ? 'var(--red)' : 'var(--yellow)';
+      return `<div class="ml-horizon">
+        <div class="ml-horizon-header">
+          <span class="ml-horizon-label">${period} Horizon</span>
+          <span class="ml-horizon-sig" style="color:${sigCol}">${h.signal}</span>
+          <span class="ml-horizon-acc">CV acc ${h.accuracy}%</span>
+        </div>
+        <div class="ml-prob-row">
+          <span class="ml-prob-label">UP</span>
+          <div class="ml-prob-track"><div class="ml-prob-fill" style="width:${h.prob_up}%;background:${upCol}"></div></div>
+          <span class="ml-prob-val" style="color:${upCol}">${h.prob_up}%</span>
+        </div>
+        <div class="ml-prob-row">
+          <span class="ml-prob-label">DOWN</span>
+          <div class="ml-prob-track"><div class="ml-prob-fill" style="width:${h.prob_down}%;background:${dnCol}"></div></div>
+          <span class="ml-prob-val" style="color:${dnCol}">${h.prob_down}%</span>
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  const featEl = document.getElementById('mlFeatures');
+  if (featEl && ml.feature_importances) {
+    const maxImp = Math.max(...ml.feature_importances.map(f => f.importance), 1e-6);
+    featEl.innerHTML = ml.feature_importances.map(f => {
+      const barW = Math.round((f.importance / maxImp) * 100);
+      return `<div class="ml-feat-row">
+        <span class="ml-feat-name">${f.name}</span>
+        <div class="ml-feat-bar-bg"><div class="ml-feat-bar-fill" style="width:${barW}%"></div></div>
+        <span class="ml-feat-val">${(f.importance * 100).toFixed(1)}%</span>
+      </div>`;
+    }).join('');
+  }
 }
 
 // ── TAB SWITCHER ──────────────────────────────────────────────────────────────
@@ -585,6 +887,7 @@ function renderAll(d) {
   renderMomentum(d.momentum);
   renderCycles(d.fourier_cycles);
   renderRiskMetrics(d.risk_metrics);
+  renderML(d.ml || null);
   renderPriceChart(d);
   renderVolumeChart(d);
   renderRSI(d.dates, d.technical.rsi);
@@ -985,5 +1288,21 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('tickerInput').addEventListener('keydown', e => {
     if (e.key === 'Enter') runAnalysis();
   });
-  runAnalysis('AAPL');
+
+  const homeInput = document.getElementById('homeTickerInput');
+  if (homeInput) {
+    homeInput.addEventListener('keydown', e => {
+      if (e.key === 'Enter') runAnalysisFromHome();
+    });
+  }
+
+  // Fetch live universe count
+  fetch('/api/universe-count').then(r => r.json()).then(d => {
+    const title = document.getElementById('scannerTitle');
+    if (title) title.textContent = `Full Market Scanner — ${d.count} Stocks (S&P 500 + Global ADRs)`;
+  }).catch(() => {});
+
+  // Show home page on initial load
+  _currentView = 'home';
+  show('homePage');
 });
